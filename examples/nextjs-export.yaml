@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://hostherd.com/schema/hostherd-v1.json
+# A Next.js site with output: 'export' in next.config (and images: { unoptimized: true }
+# if it uses next/image). HostHerd detects the rest; this one pins Node.js 22.
+version: 1
+
+build:
+  node: 22
+
+serve:
+  not_found: /404.html
+  immutable: [/_next/static/*]

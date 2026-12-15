@@ -1,0 +1,3 @@
+version: 1
+serve:
+  not_found: /404.html

@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://hostherd.com/schema/hostherd-v1.json
+# Hand-written pages. With an index.html at the root and no package.json, HostHerd publishes
+# the repository's files as they are; this one keeps them in public/ instead.
+version: 1
+
+build:
+  output: public
+
+serve:
+  not_found: /404.html

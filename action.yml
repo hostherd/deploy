@@ -1,0 +1,98 @@
+name: HostHerd deploy
+description: Builds this repository's static site, checks it, and publishes it to its HostHerd server.
+author: HostHerd
+branding:
+  icon: upload-cloud
+  color: green
+
+runs:
+  using: composite
+  steps:
+    - name: Read the site's settings
+      id: settings
+      shell: bash
+      run: |
+        work="$RUNNER_TEMP/hostherd"
+        mkdir -p "$work"
+        file_json=""
+        if [ -f hostherd.yaml ]; then
+          file_json="$work/hostherd.json"
+          if ! yq -o=json hostherd.yaml > "$file_json" 2> "$work/yq.log"; then
+            echo "::error file=hostherd.yaml::hostherd.yaml is not valid YAML: $(head -n 1 "$work/yq.log")"
+            exit 1
+          fi
+        fi
+        python3 "$GITHUB_ACTION_PATH/scripts/read_config.py" "$file_json"
+        echo "release=r$(date -u +%y%m%d%H%M%S)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+    - name: Ask HostHerd where this branch publishes
+      id: target
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/scripts/ask_target.py"
+
+    - name: Set up Node.js
+      if: steps.settings.outputs.needs_node == 'true'
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ steps.settings.outputs.node }}
+        node-version-file: ${{ steps.settings.outputs.node_file }}
+
+    - name: Build
+      id: build
+      shell: bash
+      env:
+        COREPACK: ${{ steps.settings.outputs.corepack }}
+        COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+        ENVIRONMENT: ${{ steps.target.outputs.environment }}
+      run: |
+        if [ "$COREPACK" = true ]; then
+          # Node.js 25 and later no longer bundle corepack.
+          command -v corepack > /dev/null || npm install --global corepack
+          corepack enable
+        fi
+        python3 "$GITHUB_ACTION_PATH/scripts/build.py" "$ENVIRONMENT"
+
+    - name: Check the site
+      shell: bash
+      env:
+        SITE: ${{ steps.build.outputs.site }}
+        NOT_FOUND: ${{ steps.settings.outputs.not_found }}
+        RELEASE: ${{ steps.settings.outputs.release }}
+        ENVIRONMENT: ${{ steps.target.outputs.environment }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/scripts/check_output.py" "$SITE" "$NOT_FOUND" "$RELEASE" "$GITHUB_SHA" "$ENVIRONMENT"
+        python3 "$GITHUB_ACTION_PATH/scripts/release_config.py" "$SITE"
+        archive="$RUNNER_TEMP/hostherd/site.tar.gz"
+        # The same files always pack to the same bytes.
+        tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=a+rX,go-w \
+          -C "$SITE" -cf - . | gzip -n > "$archive"
+        size=$(stat -c %s "$archive")
+        if [ "$size" -gt 1073741824 ]; then
+          echo "::error::The packed site is $((size >> 20)) MiB; at most 1024 MiB fit."
+          exit 1
+        fi
+        echo "Packed: $(numfmt --to=iec-i --suffix=B "$size")."
+
+    - name: Publish
+      id: publish
+      if: steps.target.outputs.publish == 'true'
+      shell: bash
+      env:
+        RELEASE: ${{ steps.settings.outputs.release }}
+      run: python3 "$GITHUB_ACTION_PATH/scripts/publish.py" "$RELEASE" "$RUNNER_TEMP/hostherd/site.tar.gz"
+
+    - name: Wait until it is live
+      if: steps.target.outputs.publish == 'true' && steps.publish.outputs.held != 'true'
+      shell: bash
+      env:
+        RELEASE: ${{ steps.publish.outputs.release }}
+        ENVIRONMENT: ${{ steps.target.outputs.environment }}
+        ADDRESS: ${{ steps.target.outputs.address }}
+      run: python3 "$GITHUB_ACTION_PATH/scripts/wait_live.py" "$RELEASE" "$ENVIRONMENT" "$ADDRESS"
+
+    - name: Say why nothing was published
+      if: steps.target.outputs.publish != 'true'
+      shell: bash
+      env:
+        REASON: ${{ steps.target.outputs.reason }}
+      run: printf '### Built and checked\n\n%s\n' "$REASON" >> "$GITHUB_STEP_SUMMARY"

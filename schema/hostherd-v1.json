@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hostherd.com/schema/hostherd-v1.json",
+  "title": "hostherd.yaml",
+  "description": "How HostHerd builds and serves this repository. Optional: HostHerd detects the build when it can. Sites, branches and domains are set in HostHerd's portal. Docs: https://github.com/hostherd/deploy#hostherdyaml",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version"
+  ],
+  "properties": {
+    "version": {
+      "description": "The format of this file. Always 1.",
+      "const": 1
+    },
+    "build": {
+      "description": "How GitHub Actions builds the site. Leave out what HostHerd detects by itself.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "description": "Run from the repository's root on a fresh checkout, e.g. npm ci && npm run build.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "output": {
+          "description": "The folder the build writes, relative to the repository's root, e.g. dist. A single . publishes the repository's files as they are, without a build.",
+          "type": "string",
+          "pattern": "^(\\.|(?!/)(?!.*(^|/)\\.\\.(/|$))(?=.*[^./\\s]).+)$"
+        },
+        "node": {
+          "description": "The Node.js major version for the build. Default: the version in .nvmrc or .node-version, else 24.",
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 26
+        }
+      },
+      "if": {
+        "required": [
+          "output"
+        ],
+        "properties": {
+          "output": {
+            "const": "."
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "command"
+          ]
+        }
+      }
+    },
+    "serve": {
+      "description": "How the server answers visitors.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "not_found": {
+          "description": "A page of the built site shown, with status 404, for paths that don't exist, e.g. /404.html. Default: /404.html when the built site has one.",
+          "type": "string",
+          "pattern": "^/[A-Za-z0-9._~/-]*\\.html$"
+        },
+        "single_page_app": {
+          "description": "true for an app that routes in the browser (React Router, Vue Router...): paths with no file serve /index.html. Paths whose last part has a dot (/logo.png) still get a 404.",
+          "type": "boolean",
+          "default": false
+        },
+        "immutable": {
+          "description": "Paths whose files change name when their content changes, cached by browsers for a year, e.g. [/assets/*]. Everything else is checked on every visit. Default: the detected framework's folder of such files, else none.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^/[A-Za-z0-9._~/-]*\\*?$",
+            "not": {
+              "const": "/*"
+            }
+          }
+        }
+      }
+    },
+    "environments": {
+      "description": "Public values each environment's build reads. The environments themselves, and their branches and domains, are set in HostHerd's portal.",
+      "type": "object",
+      "propertyNames": {
+        "description": "The environment's name in HostHerd's portal. The live one is production: only it is listed by search engines.",
+        "pattern": "^[a-z][a-z0-9-]{0,19}$",
+        "not": {
+          "enum": [
+            "prod",
+            "prd",
+            "live",
+            "main",
+            "master",
+            "www",
+            "public",
+            "release"
+          ]
+        }
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "env"
+        ],
+        "properties": {
+          "env": {
+            "description": "Variables the build reads, e.g. VITE_API_URL. They end up public in the site's files: never secrets.",
+            "type": "object",
+            "propertyNames": {
+              "pattern": "^[A-Z_][A-Z0-9_]{0,99}$",
+              "not": {
+                "pattern": "SECRET|PASSWORD|PRIVATE"
+              }
+            },
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number"
+              ],
+              "pattern": "^[^\\n]*$"
+            }
+          }
+        }
+      }
+    }
+  }
+}

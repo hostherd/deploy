@@ -1,0 +1,10 @@
+{
+  "name": "bakery",
+  "private": true,
+  "scripts": {
+    "build": "sh fake-astro-build.sh"
+  },
+  "dependencies": {
+    "astro": "^5.0.0"
+  }
+}

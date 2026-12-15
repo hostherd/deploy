@@ -1,0 +1,10 @@
+{
+  "name": "shop",
+  "private": true,
+  "scripts": {
+    "build": "sh fake-vite-build.sh"
+  },
+  "devDependencies": {
+    "vite": "^7.0.0"
+  }
+}

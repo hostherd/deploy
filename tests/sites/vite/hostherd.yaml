@@ -1,0 +1,11 @@
+version: 1
+serve:
+  single_page_app: true
+  immutable: [/assets/*]
+environments:
+  production:
+    env:
+      VITE_API_URL: https://api.shop.example
+  staging:
+    env:
+      VITE_API_URL: https://staging-api.shop.example

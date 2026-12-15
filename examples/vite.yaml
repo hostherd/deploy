@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://hostherd.com/schema/hostherd-v1.json
+# A Vite + React app. HostHerd detects its build (npm ci && npm run build, into dist/);
+# this file only says how to serve it and what each environment's build reads.
+version: 1
+
+serve:
+  # React Router: every path is the app's, so /products/42 loads index.html.
+  single_page_app: true
+  # Vite names these files after their content.
+  immutable: [/assets/*]
+
+environments:
+  production:
+    env:
+      VITE_API_URL: https://api.example.com
+  staging:
+    env:
+      VITE_API_URL: https://staging-api.example.com

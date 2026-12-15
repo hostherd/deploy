@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+# Local stand-in for npm, so the sample sites build offline: "npm ci" checks the lockfile
+# is there, "npm run <script>" runs package.json's script with sh.
+import json, subprocess, sys
+from pathlib import Path
+arguments = sys.argv[1:]
+if arguments == ["ci"]:
+    sys.exit(0 if Path("package-lock.json").is_file() else "npm ci needs a package-lock.json")
+if len(arguments) == 2 and arguments[0] == "run":
+    script = json.loads(Path("package.json").read_text())["scripts"][arguments[1]]
+    sys.exit(subprocess.run(["sh", "-c", script]).returncode)
+sys.exit(f"the npm stand-in can't run: npm {' '.join(arguments)}")

@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://hostherd.com/schema/hostherd-v1.json
+# An Astro site. HostHerd detects its build (into dist/); this file only says how to serve it.
+version: 1
+
+serve:
+  not_found: /404.html
+  immutable: [/_astro/*]
