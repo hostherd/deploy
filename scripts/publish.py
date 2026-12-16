@@ -12,10 +12,11 @@ import json
 import os
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from portal import NoToken, Portal, PortalError, explained, held_message
+from portal import BadSiteId, NoToken, Portal, PortalError, explained, held_message
 from runner import add_summary, error, notice, set_outputs, work_folder
 
 CHUNK = 1 << 20
@@ -54,6 +55,14 @@ def release_request(release: str, archive: Path) -> dict:
     }
 
 
+def mask(url: str) -> None:
+    """Anyone with the signed address can write the archive until it expires: keep it out of the logs."""
+    print(f"::add-mask::{url}", flush=True)
+    signature = urllib.parse.urlsplit(url).query
+    if signature:
+        print(f"::add-mask::{signature}", flush=True)
+
+
 def upload(archive: Path, target: dict) -> None:
     """PUT to the signed address: no HostHerd token goes there."""
     headers = {**target.get("headers", {}), "Content-Length": str(archive.stat().st_size)}
@@ -65,13 +74,14 @@ def upload(archive: Path, target: dict) -> None:
 
 def main() -> int:
     release, archive = sys.argv[1], Path(sys.argv[2])
-    portal = Portal()
     try:
+        portal = Portal()
         created = portal.call("POST", "/releases", release_request(release, archive))
+        mask(created["upload"]["url"])
         print(f"HostHerd created release {created['id']}; uploading {archive.stat().st_size:,} bytes.", flush=True)
         upload(archive, created["upload"])
         uploaded = portal.call("POST", f"/releases/{created['id']}/uploaded")
-    except (NoToken, PortalError) as failure:
+    except (BadSiteId, NoToken, PortalError) as failure:
         error(explained(failure))
         return 1
     except (OSError, http.client.HTTPException) as failure:

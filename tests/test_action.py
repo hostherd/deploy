@@ -12,8 +12,13 @@ from fake_portal import (
     AUDIENCE,
     FAILED_REASON,
     HELD_AT,
+    NEWER_RELEASE,
     NOT_CONNECTED,
+    OTHER_SITE,
     REFUSED_TOKEN,
+    SIGNATURE,
+    SITE,
+    TOO_MANY_UPLOADS,
     REQUEST_TOKEN,
     RELEASE_ID,
     FakePortal,
@@ -38,7 +43,15 @@ def portal():
         fake.close()
 
 
-def act(workspace: Path, event: str, branch: str, fake: FakePortal, with_token: bool = True, fork: bool = False) -> Run:
+def act(
+    workspace: Path,
+    event: str,
+    branch: str,
+    fake: FakePortal,
+    with_token: bool = True,
+    fork: bool = False,
+    site: str = SITE,
+) -> Run:
     runner_temp = workspace.parent / "runner-temp"
     runner_temp.mkdir()
     event_file = runner_temp / "event.json"
@@ -70,7 +83,7 @@ def act(workspace: Path, event: str, branch: str, fake: FakePortal, with_token: 
     if with_token:
         env["ACTIONS_ID_TOKEN_REQUEST_URL"] = f"{fake.url}/oidc?api-version=2.0"
         env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] = REQUEST_TOKEN
-    run = run_action(workspace, runner_temp, env)
+    run = run_action(workspace, runner_temp, env, inputs={"site": site})
     print(run.log)  # shown by pytest when a test fails
     return run
 
@@ -111,6 +124,11 @@ def test_a_push_on_a_connected_branch_uploads_and_waits_until_live(site_reposito
     assert seen.uploads[release_id] == archive
     assert seen.upload_headers[release_id]["content-type"] == "application/gzip"
     assert "authorization" not in seen.upload_headers[release_id]
+
+    signed_url = f"{fake.url}/storage/{release_id}?{SIGNATURE}"
+    assert run.log.count(signed_url) == 1 and run.log.count(SIGNATURE) == 2
+    publish_log = run.log.split("-- Publish\n")[1]
+    assert publish_log.startswith(f"::add-mask::{signed_url}\n::add-mask::{SIGNATURE}\n")
 
     paths = [path for _, path in seen.calls if path != "/oidc"]
     assert paths[:4] == [
@@ -194,6 +212,76 @@ def test_a_release_that_never_goes_live_times_out_with_a_message(site_repository
     assert "is uploaded, but HostHerd's server didn't put it live" in run.log
     assert "its state: uploaded" in run.log
     assert fake.seen.polls > 1
+
+
+@pytest.mark.parametrize(
+    "site, problem",
+    [("", "The workflow gives no site id."), ("<your site id>", "gives '<your site id>', which is not a site id")],
+)
+def test_a_missing_or_malformed_site_id_fails_even_a_pull_request(site_repository, portal, site, problem):
+    workspace = site_repository("vite")
+    fake = portal()
+    run = act(workspace, "pull_request", "", fake, with_token=False, site=site)
+    assert run.code == 1
+    assert problem in run.log
+    assert "It is on the site's page in HostHerd's portal" in run.log
+    assert fake.seen.calls == []
+
+
+def test_a_site_id_hostherd_doesnt_know_for_this_repository_says_which(site_repository, portal):
+    workspace = site_repository("vite")
+    fake = portal()
+    run = act(workspace, "push", "staging", fake, site=OTHER_SITE)
+    assert run.code == 1
+    assert f"::error::There is no site {OTHER_SITE} for octo/shop. Check the site: id in the workflow" in run.log
+
+
+def test_a_failed_upload_never_shows_the_signed_address(site_repository, portal):
+    workspace = site_repository("vite")
+    fake = portal(refuse_upload=True)
+    run = act(workspace, "push", "staging", fake)
+    assert run.code == 1
+    assert "The upload to HostHerd's storage failed (HTTP Error 403" in run.log
+    signed_url = f"{fake.url}/storage/{next(iter(fake.seen.releases))}?{SIGNATURE}"
+    assert run.log.count(signed_url) == 1 and run.log.count(SIGNATURE) == 2
+    assert run.log.index("::add-mask::") < run.log.index("::error::")
+
+
+@pytest.mark.parametrize(
+    "refusal, hint",
+    [
+        ((409, "newer_release", NEWER_RELEASE), "Nothing changed: a later run of this branch published first"),
+        ((409, "too_many_uploads", TOO_MANY_UPLOADS), "Let the other runs of this branch finish"),
+        ((403, "branch_not_connected", "staging isn't connected."), "Connect this branch to an environment"),
+        ((403, "a_reason_from_the_future", "Something new happened."), ""),
+    ],
+)
+def test_a_refused_release_ends_red_with_hostherds_message_and_a_hint(site_repository, portal, refusal, hint):
+    workspace = site_repository("vite")
+    fake = portal(refuse_release=refusal)
+    run = act(workspace, "push", "staging", fake)
+    assert run.code == 1
+    assert f"::error::{refusal[2]} {hint}".strip() in run.log
+    assert "Publish failed" in run.log
+    assert fake.seen.uploads == {}
+
+
+def test_a_busy_portal_is_asked_again_with_backoff(site_repository, portal):
+    workspace = site_repository("vite")
+    fake = portal(busy_target=2)
+    run = act(workspace, "push", "staging", fake)
+    assert run.code == 0
+    assert fake.seen.targets == 3
+    assert run.log.count("HostHerd is busy (503); asking again") == 2
+
+
+def test_a_portal_busy_past_the_deadline_fails_with_a_message(site_repository, portal):
+    workspace = site_repository("vite")
+    fake = portal(busy_target=1000)
+    run = act(workspace, "push", "staging", fake)
+    assert run.code == 1
+    assert "::error::Restarting. HostHerd stayed unavailable for 1 seconds." in run.log
+    assert fake.seen.releases == {}
 
 
 def test_a_nextjs_app_with_a_server_fails_before_anything_else(site_repository, portal):

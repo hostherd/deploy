@@ -5,6 +5,11 @@ branding:
   icon: upload-cloud
   color: green
 
+inputs:
+  site:
+    description: The site's id in HostHerd (site_...), on the site's page in HostHerd's portal.
+    required: true
+
 runs:
   using: composite
   steps:
@@ -28,6 +33,8 @@ runs:
     - name: Ask HostHerd where this branch publishes
       id: target
       shell: bash
+      env:
+        HOSTHERD_SITE: ${{ inputs.site }}
       run: python3 "$GITHUB_ACTION_PATH/scripts/ask_target.py"
 
     - name: Set up Node.js
@@ -78,6 +85,7 @@ runs:
       if: steps.target.outputs.publish == 'true'
       shell: bash
       env:
+        HOSTHERD_SITE: ${{ inputs.site }}
         RELEASE: ${{ steps.settings.outputs.release }}
       run: python3 "$GITHUB_ACTION_PATH/scripts/publish.py" "$RELEASE" "$RUNNER_TEMP/hostherd/site.tar.gz"
 
@@ -85,6 +93,7 @@ runs:
       if: steps.target.outputs.publish == 'true' && steps.publish.outputs.held != 'true'
       shell: bash
       env:
+        HOSTHERD_SITE: ${{ inputs.site }}
         RELEASE: ${{ steps.publish.outputs.release }}
         ENVIRONMENT: ${{ steps.target.outputs.environment }}
         ADDRESS: ${{ steps.target.outputs.address }}

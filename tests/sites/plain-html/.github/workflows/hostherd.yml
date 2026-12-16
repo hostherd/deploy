@@ -1,5 +1,4 @@
-# Builds and checks this site on every push and pull request, and publishes the
-# branches connected in HostHerd's portal. Docs: https://github.com/hostherd/deploy
+# Builds and checks every push and pull request; publishes the branches connected in HostHerd.
 name: HostHerd
 on: [push, pull_request, workflow_dispatch]
 permissions:
@@ -16,4 +15,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: hostherd/deploy@v1
+      - uses: hostherd/deploy@v1 # docs: https://github.com/hostherd/deploy
+        with:
+          site: <your site id> # site_..., on the site's page in HostHerd's portal

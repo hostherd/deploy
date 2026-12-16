@@ -1,4 +1,5 @@
 # yaml-language-server: $schema=https://hostherd.com/schema/hostherd-v1.json
+# The site's id (site_...) goes in the workflow, under with: site:, not here.
 # Hand-written pages. With an index.html at the root and no package.json, HostHerd publishes
 # the repository's files as they are; this one keeps them in public/ instead.
 version: 1

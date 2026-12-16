@@ -16,6 +16,7 @@ ACTION = Path(__file__).resolve().parent.parent
 TOOLS = Path(__file__).resolve().parent / "bin"
 EXPRESSION = re.compile(r"\$\{\{\s*(.+?)\s*\}\}")
 OUTPUT_REFERENCE = re.compile(r"steps\.([\w-]+)\.outputs\.([\w-]+)")
+INPUT_REFERENCE = re.compile(r"inputs\.([\w-]+)")
 CONDITION = re.compile(r"steps\.([\w-]+)\.outputs\.([\w-]+) (==|!=) '([^']*)'")
 
 
@@ -49,7 +50,7 @@ def outputs_of(path: Path) -> dict:
     return found
 
 
-def run_action(workspace: Path, runner_temp: Path, env: dict) -> Run:
+def run_action(workspace: Path, runner_temp: Path, env: dict, inputs: dict) -> Run:
     steps = yaml.safe_load((ACTION / "action.yml").read_text())["runs"]["steps"]
     outputs: dict[str, dict] = {}
     log: list[str] = []
@@ -58,6 +59,8 @@ def run_action(workspace: Path, runner_temp: Path, env: dict) -> Run:
     summary.touch()
 
     def value(expression: str) -> str:
+        if INPUT_REFERENCE.fullmatch(expression):
+            return inputs.get(expression.removeprefix("inputs."), "")
         reference = OUTPUT_REFERENCE.fullmatch(expression)
         if not reference:
             raise ValueError(f"the test runner doesn't know the expression {expression}")

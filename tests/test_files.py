@@ -22,7 +22,7 @@ CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 def test_the_action_is_composite_and_describes_itself():
     assert ACTION["runs"]["using"] == "composite"
     assert ACTION["name"] and ACTION["description"]
-    assert "inputs" not in ACTION
+    assert ACTION["inputs"].keys() == {"site"} and ACTION["inputs"]["site"]["required"] is True
 
 
 def test_every_run_step_uses_bash_and_no_expression_inside_its_script():
@@ -46,6 +46,12 @@ def test_every_script_a_step_runs_exists():
     assert named
     for name in named:
         assert (SCRIPTS / name).is_file(), name
+
+
+def test_every_step_that_calls_hostherd_gets_the_site_id():
+    for step in STEPS:
+        if re.search(r"(ask_target|publish|wait_live)\.py", step.get("run", "")):
+            assert step["env"]["HOSTHERD_SITE"] == "${{ inputs.site }}", step["name"]
 
 
 def test_steps_only_read_outputs_of_earlier_steps():
@@ -82,6 +88,7 @@ def test_the_customer_workflow_is_the_short_one():
     checkout, deploy = job["steps"]
     assert checkout == {"uses": CHECKOUT, "with": {"persist-credentials": False}}
     assert deploy["uses"].startswith("hostherd/deploy@")
+    assert deploy["with"] == {"site": "<your site id>"}
     assert len(WORKFLOW_TEXT.splitlines()) <= 20
 
 

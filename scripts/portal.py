@@ -1,8 +1,9 @@
-"""Call HostHerd's deploy API, signed in with the job's GitHub OIDC token."""
+"""Call HostHerd's deploy API, signed in with the job's GitHub OIDC token, for one site."""
 
 import http.client
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -13,6 +14,12 @@ AUDIENCE = "https://app.hostherd.com"
 # For HostHerd's own tests only: a fake portal on this machine. Nothing else can stand in.
 TEST_PORTAL = "HOSTHERD_TEST_PORTAL"
 TEST_PORTAL_PREFIX = "http://127.0.0.1:"
+# Only with the test portal: tests can't wait minutes.
+TEST_PATIENCE = "HOSTHERD_TEST_WAIT_SECONDS"
+# How long to wait on HostHerd: for a release to go live, or for a busy portal (503).
+PATIENCE_SECONDS = 240
+SITE_INPUT = "HOSTHERD_SITE"
+SITE_ID = re.compile(r"^site_[a-z2-7]{16}$")
 TOKEN_REUSE_SECONDS = 60
 SUPPORT = "support@hostherd.com"
 
@@ -21,11 +28,16 @@ class NoToken(Exception):
     """GitHub gave this job no OIDC token: id-token: write is missing, or it's a fork's pull request."""
 
 
+class BadSiteId(Exception):
+    """The workflow gives no site id, or one that isn't."""
+
+
 class PortalError(Exception):
-    def __init__(self, status: int, message: str):
-        super().__init__(f"{status}: {message}")
+    def __init__(self, status: int, message: str, reason: str = ""):
+        super().__init__(f"{status} {reason}: {message}")
         self.status = status  # 0 when there was no answer from HostHerd
-        self.message = message
+        self.message = message  # written by HostHerd for the person reading the run
+        self.reason = reason  # HostHerd's code for what went wrong; "" if it gave none
 
 
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -51,6 +63,27 @@ def is_test_run() -> bool:
     return bool(os.environ.get(TEST_PORTAL))
 
 
+def patience_seconds() -> float:
+    if is_test_run() and os.environ.get(TEST_PATIENCE):
+        return float(os.environ[TEST_PATIENCE])
+    return PATIENCE_SECONDS
+
+
+def site_id() -> str:
+    """The site's public id, from the workflow's with: site:."""
+    value = os.environ.get(SITE_INPUT, "").strip()
+    if SITE_ID.fullmatch(value):
+        return value
+    problem = "gives no site id" if not value else f"gives '{value[:80]}', which is not a site id"
+    raise BadSiteId(
+        f"The workflow {problem}. Under uses: hostherd/deploy@..., write:\n\n"
+        "        with:\n          site: site_...\n\n"
+        f"A site id is site_ and 16 characters, lower-case letters and digits 2 to 7 "
+        f"({SITE_ID.pattern}). It is on the site's page in HostHerd's portal (your server, "
+        "then Sites), and your AI agent gets it when it registers the site."
+    )
+
+
 def github_token() -> str:
     request_url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL")
     request_token = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
@@ -69,6 +102,7 @@ def github_token() -> str:
 class Portal:
     def __init__(self):
         self.url = portal_url()
+        self.site = site_id()
         self._token = ""
         self._token_time = 0.0
 
@@ -79,9 +113,25 @@ class Portal:
             self._token_time = time.monotonic()
         return self._token
 
-    def call(self, method: str, path: str, body: dict | None = None) -> dict:
+    def call(self, method: str, path: str, body: dict | None = None, deadline: float | None = None) -> dict:
+        """One API call; a 503 (HostHerd busy or restarting) is retried, backing off, until the deadline."""
+        patience = patience_seconds()
+        deadline = deadline or time.monotonic() + patience
+        backoff = patience / 120  # 2 s, doubling up to 30 s
+        while True:
+            try:
+                return self._call_once(method, path, body)
+            except PortalError as failure:
+                if failure.status != 503 or time.monotonic() + backoff > deadline:
+                    raise
+            print(f"HostHerd is busy (503); asking again in {backoff:.0f} s.", flush=True)
+            time.sleep(backoff)
+            backoff = min(backoff * 2, patience / 8)
+
+    def _call_once(self, method: str, path: str, body: dict | None) -> dict:
         headers = {
             "Authorization": f"Bearer {self._fresh_token()}",
+            "HostHerd-Site": self.site,
             "Accept": "application/json",
             "User-Agent": "hostherd-deploy",
         }
@@ -96,7 +146,7 @@ class Portal:
             with _opener.open(request, timeout=30) as answer:
                 return json.load(answer)
         except urllib.error.HTTPError as refused:
-            raise PortalError(refused.code, _message_of(refused)) from refused
+            raise PortalError(refused.code, *_message_and_reason(refused)) from refused
         except (OSError, http.client.HTTPException) as unreachable:
             reason = getattr(unreachable, "reason", unreachable)
             raise PortalError(0, f"Couldn't reach HostHerd ({reason})") from unreachable
@@ -104,11 +154,12 @@ class Portal:
             raise PortalError(0, f"HostHerd sent an answer that isn't JSON ({garbled})") from garbled
 
 
-def _message_of(refused: urllib.error.HTTPError) -> str:
+def _message_and_reason(refused: urllib.error.HTTPError) -> tuple[str, str]:
     try:
-        return str(json.load(refused).get("message") or "")
+        answer = json.load(refused)
+        return str(answer.get("message") or ""), str(answer.get("reason") or "")
     except (ValueError, AttributeError):
-        return ""
+        return "", ""
 
 
 def held_message(release: dict) -> str:
@@ -122,26 +173,52 @@ def held_message(release: dict) -> str:
     )
 
 
+# One line beside HostHerd's own message, by the reason HostHerd gives. A reason this
+# list doesn't know gets HostHerd's message alone.
+HINTS = {
+    "missing_site": "Add with: site: site_... under uses: hostherd/deploy@... in the workflow.",
+    "wrong_commit": f"Run the workflow again; if it repeats, write to {SUPPORT} with this run's link.",
+    "repository_mismatch": "Check the site: id in the workflow: that site belongs to another repository.",
+    "server_cancelled": f"Nothing can be published to that server; write to {SUPPORT} if that's a surprise.",
+    "event_not_allowed": "Only pushes and manual runs (workflow_dispatch) publish.",
+    "branch_not_connected": "Connect this branch to an environment in HostHerd's portal to publish it.",
+    "unknown_site": (
+        "Check the site: id in the workflow against the site's page in HostHerd's portal "
+        "(your server, then Sites)."
+    ),
+    "unknown_release": "Run the workflow again.",
+    "release_exists": "Run the workflow again.",
+    "newer_release": "Nothing changed: a later run of this branch published first, so this older one stops.",
+    "too_many_uploads": "Let the other runs of this branch finish, then run this workflow again.",
+    "not_uploaded": "Run the workflow again.",
+}
+
+
+def _sentence(text: str) -> str:
+    return text if text.endswith((".", "!", "?")) else f"{text}."
+
+
 def explained(failure: Exception) -> str:
     """What went wrong talking to HostHerd, and what to do, in plain words."""
+    if isinstance(failure, BadSiteId):
+        return str(failure)
     if isinstance(failure, NoToken):
         return (
             "GitHub gave this job no sign-in token for HostHerd. In the workflow file, "
             "add id-token: write under permissions:, next to contents: read."
         )
     assert isinstance(failure, PortalError)
-    says = f" HostHerd says: {failure.message}" if failure.message else ""
-    again = f" Run the workflow again; if it keeps failing, write to {SUPPORT} with this run's link."
-    repository = os.environ.get("GITHUB_REPOSITORY", "this repository")
-    return {
-        0: f"{failure.message}.{again}",
-        401: f"HostHerd didn't accept GitHub's proof of this repository and branch.{says}",
-        403: f"HostHerd doesn't publish from this run.{says}",
-        404: (
-            f"HostHerd has no site for {repository}. Add it in HostHerd's portal (your server, "
-            f"then Sites), or ask your AI agent to.{says}"
-        ),
-        409: f"This release's name is taken already: run the workflow again.{says}",
-        413: f"The site is too large for HostHerd.{says}",
-        429: f"HostHerd is busy: run the workflow again in a few minutes.{says}",
-    }.get(failure.status, f"HostHerd answered {failure.status}.{says}{again}")
+    again = f"Run the workflow again; if it keeps failing, write to {SUPPORT} with this run's link."
+    if failure.status == 0:
+        return f"{_sentence(failure.message)} {again}"
+    said = _sentence(failure.message) if failure.message else f"HostHerd answered {failure.status}."
+    if failure.reason:
+        hint = HINTS.get(failure.reason, "")
+    else:
+        hint = {
+            401: "HostHerd didn't accept GitHub's proof of this repository and branch.",
+            413: "The limits: https://github.com/hostherd/deploy#limits",
+            429: "Run the workflow again in a few minutes.",
+            503: f"HostHerd stayed unavailable for {patience_seconds():.0f} seconds. {again}",
+        }.get(failure.status, "" if failure.message else again)
+    return f"{said} {hint}".strip()

@@ -1,4 +1,5 @@
 # yaml-language-server: $schema=https://hostherd.com/schema/hostherd-v1.json
+# The site's id (site_...) goes in the workflow, under with: site:, not here.
 # A Vite + React app. HostHerd detects its build (npm ci && npm run build, into dist/);
 # this file only says how to serve it and what each environment's build reads.
 version: 1

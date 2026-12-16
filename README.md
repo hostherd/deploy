@@ -11,8 +11,7 @@ A GitHub Action that builds your static website on every push, checks it, and pu
 Save this as `.github/workflows/hostherd.yml`:
 
 ```yaml
-# Builds and checks this site on every push and pull request, and publishes the
-# branches connected in HostHerd's portal. Docs: https://github.com/hostherd/deploy
+# Builds and checks every push and pull request; publishes the branches connected in HostHerd.
 name: HostHerd
 on: [push, pull_request, workflow_dispatch]
 permissions:
@@ -29,8 +28,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: hostherd/deploy@v1
+      - uses: hostherd/deploy@v1 # docs: https://github.com/hostherd/deploy
+        with:
+          site: <your site id> # site_..., on the site's page in HostHerd's portal
 ```
+
+Replace `<your site id>` with your site's id: `site_` and 16 lower-case letters and digits 2 to 7 (`^site_[a-z2-7]{16}$`). It is on the site's page in HostHerd's portal (your server, then Sites). An AI agent that registers the site gets it too. The id isn't a secret: it tells HostHerd which registered site this repository's runs publish, and only runs from the repository registered for that site are accepted.
 
 To pin the action as tightly as `actions/checkout`, replace `v1` with the commit the `v1` tag points at, followed by `# v1`. Dependabot and Renovate then keep it current.
 
@@ -143,14 +146,9 @@ Each message names the problem and what to do. In full:
 | `package.json has no "build" script` | Add one, or set `build.command`. |
 | `lockfiles of npm and yarn` (or others) | Delete the lockfiles you don't use, or set `packageManager` in package.json, or `build.command`. |
 | `needs a server running all the time` | Not supported yet. The message says how to make it static, if it can be. |
+| `The workflow gives no site id` or `... which is not a site id` | Under `uses: hostherd/deploy@...`, add `with:` and `site: site_...`, from the site's page in HostHerd's portal. Pull requests check this too. |
+| `HostHerd is busy (503); asking again in ... s` | Not an error: the run keeps asking, backing off, for up to 4 minutes. |
 | `GitHub gave this job no sign-in token` | Add `id-token: write` under `permissions:` in the workflow. |
-| `HostHerd didn't accept GitHub's proof` | The message says which check failed. If the repository was renamed or recreated, connect it again in HostHerd's portal. |
-| `HostHerd has no site for owner/repo` | Add the site in HostHerd's portal (your server, then Sites), or ask your AI agent to. |
-| `HostHerd doesn't publish from this run` | The branch or trigger may not publish; the message says which. |
-| `HostHerd answered 400. HostHerd says: ...` | HostHerd refused the release's details (for example a commit that isn't the one GitHub vouches for). Run the workflow again; if it repeats, write to support@hostherd.com with the run's link. |
-| `This release's name is taken already` | Run the workflow again. |
-| `The site is too large for HostHerd` | See the limits below. |
-| `HostHerd is busy` | Run the workflow again in a few minutes. |
 | `Couldn't reach HostHerd`, `Couldn't get a sign-in token from GitHub`, `HostHerd sent an answer that isn't JSON` or `HostHerd answered 500` | Run the workflow again. If it keeps failing, write to support@hostherd.com with the run's link. |
 | `HOSTHERD_TEST_PORTAL is for HostHerd's own tests` | Remove that variable from the workflow. |
 | `The build failed` | The lines above it say why. Run the same command on your computer from a fresh clone. |
@@ -164,6 +162,26 @@ Each message names the problem and what to do. In full:
 | `The upload to HostHerd's storage failed` | Run the workflow again. |
 | `HostHerd's server couldn't put r... live: <reason>` | Fix what the reason says, then push again. |
 | `is uploaded, but HostHerd's server didn't put it live` | Run the workflow again; if it happens again, write to support@hostherd.com with the run's link. |
+
+When HostHerd refuses a request, the run shows HostHerd's own message (written for you), then one line of advice chosen by the reason HostHerd gives:
+
+| Reason | The advice |
+| --- | --- |
+| `missing_site` | Add `with: site: site_...` under `uses: hostherd/deploy@...` in the workflow. |
+| `wrong_commit` | Run the workflow again; if it repeats, write to support@hostherd.com with the run's link. |
+| `repository_mismatch` | Check the `site:` id in the workflow: that site belongs to another repository. |
+| `server_cancelled` | Nothing can be published to that server; write to support@hostherd.com if that's a surprise. |
+| `event_not_allowed` | Only pushes and manual runs (workflow_dispatch) publish. |
+| `branch_not_connected` | Connect this branch to an environment in HostHerd's portal to publish it. |
+| `unknown_site` | Check the `site:` id in the workflow against the site's page in HostHerd's portal. |
+| `unknown_release`, `release_exists`, `not_uploaded` | Run the workflow again. |
+| `newer_release` | Nothing changed: a later run of this branch published first, so this older one stops (red). Nothing to do. |
+| `too_many_uploads` | Let the other runs of this branch finish, then run this workflow again. |
+| none, 401 | HostHerd didn't accept GitHub's proof of this repository and branch; its message says which check failed. |
+| none, 413 | The site is over the limits below. |
+| none, 429 | Run the workflow again in a few minutes. |
+| none, 503 after 4 minutes | HostHerd stayed unavailable for 240 seconds: run the workflow again later. |
+| any other | HostHerd's message alone. |
 
 Notices, not errors:
 
@@ -188,7 +206,9 @@ uv run --python 3.12 --with pytest --with jsonschema --with pyyaml pytest
 
 The end-to-end tests run `action.yml`'s steps locally (`tests/run_action.py`) against a fake portal, OIDC service and storage (`tests/fake_portal.py`), on the sample sites in `tests/sites/`. No network, no Docker.
 
-**For testing only:** `HOSTHERD_TEST_PORTAL` points the action at a fake portal, and must start with `http://127.0.0.1:`; any other value stops the run. With it, `HOSTHERD_TEST_WAIT_SECONDS` shortens the wait for a release to go live. Never set either in a real workflow.
+**For testing only:** `HOSTHERD_TEST_PORTAL` points the action at a fake portal, and must start with `http://127.0.0.1:`; any other value stops the run. With it, `HOSTHERD_TEST_WAIT_SECONDS` shortens the waits (for a release to go live, and for a busy portal). Never set either in a real workflow.
+
+The signed upload address is masked (`::add-mask::`) before anything else is printed, so it never shows in the run's log.
 
 ## License
 

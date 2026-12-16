@@ -2,14 +2,15 @@
 
 Usage: ask_target.py
 Writes the step outputs publish (true/false), environment, address and reason (why it
-only builds). Only pushes and manual runs of the repository itself may publish.
+only builds). Only pushes and manual runs of the repository itself may publish. Every run,
+pull requests included, checks the workflow names a site id, so a wrong one shows before merging.
 """
 
 import json
 import os
 import sys
 
-from portal import NoToken, Portal, PortalError, explained
+from portal import BadSiteId, NoToken, Portal, PortalError, explained, site_id
 from runner import error, notice, set_outputs
 
 PUBLISHING_EVENTS = {"push", "workflow_dispatch"}
@@ -44,6 +45,11 @@ def build_only(reason: str) -> int:
 
 
 def main() -> int:
+    try:
+        site_id()
+    except BadSiteId as failure:
+        error(explained(failure))
+        return 1
     reason = build_only_reason(os.environ["GITHUB_EVENT_NAME"])
     if reason:
         return build_only(reason)

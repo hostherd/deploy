@@ -8,32 +8,27 @@ import os
 import sys
 import time
 
-from portal import NoToken, Portal, PortalError, explained, held_message, is_test_run
+from portal import BadSiteId, NoToken, Portal, PortalError, explained, held_message, patience_seconds
 from runner import add_summary, error, notice, warning
 
-WAIT_SECONDS = 240
 POLL_SECONDS = 5
-# Only with the test portal: tests can't wait 4 minutes.
-TEST_WAIT_SECONDS = "HOSTHERD_TEST_WAIT_SECONDS"
 GONE_FOR_GOOD = {401, 403, 404}
-
-
-def wait_limits() -> tuple[float, float]:
-    if is_test_run() and os.environ.get(TEST_WAIT_SECONDS):
-        wait = float(os.environ[TEST_WAIT_SECONDS])
-        return wait, wait / 10
-    return WAIT_SECONDS, POLL_SECONDS
 
 
 def main() -> int:
     release, environment, address = sys.argv[1:4]
-    wait, poll = wait_limits()
-    portal = Portal()
+    wait = patience_seconds()
+    poll = min(POLL_SECONDS, wait / 10)
+    try:
+        portal = Portal()
+    except BadSiteId as failure:
+        error(explained(failure))
+        return 1
     deadline = time.monotonic() + wait
     state, message, last_failure = "uploaded", "", ""
     while True:
         try:
-            answer = portal.call("GET", f"/releases/{release}")
+            answer = portal.call("GET", f"/releases/{release}", deadline=deadline)
             state, message, last_failure = answer.get("state", ""), answer.get("message") or "", ""
             address = answer.get("address") or address
             held = held_message(answer)

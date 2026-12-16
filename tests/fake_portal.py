@@ -18,6 +18,12 @@ AUDIENCE = "https://app.hostherd.com"
 REQUEST_TOKEN = "runner-request-token"
 GITHUB_TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJyZXBvc2l0b3J5Ijoib2N0by9zaG9wIn0.c2lnbmF0dXJl"
 RELEASE_ID = re.compile(r"r\d{12}-[0-9a-f]{7}")
+SITE = "site_shop2k7qd4xa5m3e"
+OTHER_SITE = "site_abcdefghijklmnop"
+# Messages that share no words with the action's own, so a test proves it branches on reason.
+NEWER_RELEASE = "Release r261216090000-aaaaaaa came from a later run."
+TOO_MANY_UPLOADS = "Three releases of staging are still on their way."
+SIGNATURE = "X-Amz-Signature=8b1f5e0c2d7a"
 HELD_AT = {"release": "r261201090000-0ld0000", "since": "2026-12-01T09:00:00Z"}
 REFUSED_TOKEN = "The token's audience is not https://app.hostherd.com."
 FAILED_REASON = "has no index.html at its top"
@@ -34,6 +40,9 @@ class Scenario:
     outcome: str = "live"  # live, failed or never
     environment: str = "staging"
     busy_polls: int = 0  # how many polls answer 503 first
+    busy_target: int = 0  # how many POST /target answer 503 first
+    refuse_release: tuple = ()  # (status, reason, message) for POST /releases
+    refuse_upload: bool = False  # the signed address answers 403
     held: str = ""  # "uploaded": held from the /uploaded answer on; "poll": only GET says so
     commit: str = ""  # the commit GitHub's token names; set by the test
 
@@ -46,6 +55,7 @@ class Seen:
     uploads: dict = field(default_factory=dict)  # id: bytes
     upload_headers: dict = field(default_factory=dict)  # id: {lowercase name: value}
     polls: int = 0
+    targets: int = 0
 
 
 class FakePortal:
@@ -93,8 +103,11 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def refuse(self, status: int, message: str) -> None:
-        self.answer(status, {"message": message, "status": status})
+    def refuse(self, status: int, message: str, reason: str = "") -> None:
+        answer = {"message": message, "status": status}
+        if reason:
+            answer["reason"] = reason
+        self.answer(status, answer)
 
     def route(self, method: str) -> None:
         url = urlsplit(self.path)
@@ -107,10 +120,18 @@ class _Handler(BaseHTTPRequestHandler):
             return self.store(method, url.path.removeprefix("/storage/"), body)
         if self.headers.get("Authorization") != f"Bearer {GITHUB_TOKEN}" or scenario.refuse_token:
             return self.refuse(401, REFUSED_TOKEN)
+        site = self.headers.get("HostHerd-Site")
+        if not site:
+            return self.refuse(400, "This request names no site.", "missing_site")
+        if site != SITE:
+            return self.refuse(404, f"There is no site {site} for octo/shop.", "unknown_site")
         if method != "GET" and self.headers.get("Content-Type") != "application/json":
             return self.refuse(400, "A POST must say Content-Type: application/json.")
         path = url.path.removeprefix(API)
         if (method, path) == ("POST", "/target"):
+            seen.targets += 1
+            if seen.targets <= scenario.busy_target:
+                return self.refuse(503, "Restarting.")
             return self.target(body)
         if (method, path) == ("POST", "/releases"):
             return self.create_release(body)
@@ -154,29 +175,33 @@ class _Handler(BaseHTTPRequestHandler):
             problems.append("release is not r<yymmddHHMMSS>-<commit 7>")
         if not re.fullmatch(r"[0-9a-f]{40}", str(release.get("commit"))):
             problems.append("commit is not 40 hex")
-        elif release["commit"] != self.fake.scenario.commit:
-            problems.append("commit is not the token's sha")
         elif not str(release["release"]).endswith(release["commit"][:7]):
             problems.append("release doesn't end with the commit")
         if not re.fullmatch(r"[0-9a-f]{64}", str(release.get("sha256"))):
             problems.append("sha256 is not 64 hex")
         if not isinstance(release.get("size"), int) or not 0 < release["size"] <= 1 << 30:
             problems.append("size is not 1 byte to 1 GiB")
-        for key in ("message", "actor", "run"):
+        # The portal takes actor and run from the token, so only message counts.
+        for key in ("message",):
             if not isinstance(release.get(key), str) or not release[key]:
                 problems.append(f"{key} is missing")
         problems += config_problems(release.get("config"))
         if problems:
-            return self.refuse(400, "; ".join(problems))
+            return self.refuse(400, "; ".join(problems), "test_found_a_contract_problem")
+        if release["commit"] != self.fake.scenario.commit:
+            return self.refuse(400, "This commit isn't the one GitHub's token names.", "wrong_commit")
         if release["release"] in self.fake.seen.releases:
-            return self.refuse(409, "That release id is used already.")
+            return self.refuse(409, "That release id is used already.", "release_exists")
+        if self.fake.scenario.refuse_release:
+            status, reason, message = self.fake.scenario.refuse_release
+            return self.refuse(status, message, reason)
         self.fake.seen.releases[release["release"]] = release
         self.answer(
             201,
             {
                 "id": release["release"],
                 "upload": {
-                    "url": f"{self.fake.url}/storage/{release['release']}?X-Amz-Signature=test",
+                    "url": f"{self.fake.url}/storage/{release['release']}?{SIGNATURE}",
                     "method": "PUT",
                     "headers": {"content-type": "application/gzip"},
                     "expires": "2026-12-15T19:00:00Z",
@@ -187,6 +212,8 @@ class _Handler(BaseHTTPRequestHandler):
     def store(self, method: str, release: str, body: bytes) -> None:
         if method != "PUT":
             return self.refuse(405, "The signed address takes a PUT.")
+        if self.fake.scenario.refuse_upload:
+            return self.refuse(403, "Signature expired.")
         self.fake.seen.uploads[release] = body
         self.fake.seen.upload_headers[release] = {name.lower(): value for name, value in self.headers.items()}
         self.send_response(200)
@@ -196,10 +223,10 @@ class _Handler(BaseHTTPRequestHandler):
     def mark_uploaded(self, release_id: str) -> None:
         release = self.fake.seen.releases.get(release_id)
         if release is None:
-            return self.refuse(404, f"No release {release_id}.")
+            return self.refuse(404, f"No release {release_id}.", "unknown_release")
         data = self.fake.seen.uploads.get(release_id, b"")
         if len(data) != release["size"] or hashlib.sha256(data).hexdigest() != release["sha256"]:
-            return self.refuse(400, "The uploaded object doesn't match the release's size and sha256.")
+            return self.refuse(409, "The archive in storage doesn't match the release.", "not_uploaded")
         answer = self.state_of(release_id, "uploaded")
         if self.fake.scenario.held == "uploaded":
             answer["held"] = HELD_AT
@@ -207,7 +234,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def release_state(self, release_id: str) -> None:
         if release_id not in self.fake.seen.releases:
-            return self.refuse(404, f"No release {release_id}.")
+            return self.refuse(404, f"No release {release_id}.", "unknown_release")
         self.fake.seen.polls += 1
         if self.fake.seen.polls <= self.fake.scenario.busy_polls:
             return self.refuse(503, "Busy.")
