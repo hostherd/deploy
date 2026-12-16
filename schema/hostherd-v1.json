@@ -87,7 +87,7 @@
       "type": "object",
       "propertyNames": {
         "description": "The environment's name in HostHerd's portal. The live one is production: only it is listed by search engines.",
-        "pattern": "^[a-z][a-z0-9-]{0,19}$",
+        "pattern": "^[a-z](?:[a-z0-9-]{0,18}[a-z0-9])?$",
         "not": {
           "enum": [
             "prod",

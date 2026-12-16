@@ -80,6 +80,7 @@ INVALID = {
     "unknown serve key": changed("serve.headers", {}),
     "environments not a mapping": changed("environments", ["production"]),
     "environment with capitals": changed("environments", {"Production": {"env": {}}}),
+    "environment ending in a dash": changed("environments", {"staging-": {"env": {}}}),
     "production called prod": changed("environments", {"prod": {"env": {}}}),
     "environment not a mapping": changed("environments.staging", "staging"),
     "environment without env": changed("environments.staging", {}),

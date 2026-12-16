@@ -13,7 +13,7 @@ from pathlib import Path
 import detect
 from runner import error, set_outputs, work_folder
 
-ENVIRONMENT = re.compile(r"[a-z][a-z0-9-]{0,19}")
+ENVIRONMENT = re.compile(r"[a-z](?:[a-z0-9-]{0,18}[a-z0-9])?")
 VARIABLE = re.compile(r"[A-Z_][A-Z0-9_]{0,99}")
 PAGE = re.compile(r"/[A-Za-z0-9._~/-]*\.html")
 PATTERN = re.compile(r"/[A-Za-z0-9._~/-]*\*?")
@@ -122,7 +122,7 @@ def problems_in(config) -> list[str]:
         if not ENVIRONMENT.fullmatch(name):
             found.append(
                 f"{where}: an environment's name is lowercase letters, digits and dashes, "
-                "e.g. production or staging, as in HostHerd's portal."
+                "not ending in a dash, e.g. production or staging, as in HostHerd's portal."
             )
         elif name in PRODUCTION_LOOKALIKES:
             found.append(
