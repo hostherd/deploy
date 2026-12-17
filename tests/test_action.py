@@ -117,7 +117,7 @@ def test_a_push_on_a_connected_branch_uploads_and_waits_until_live(site_reposito
     assert release["actor"] == "octocat"
     assert release["run"] == "https://github.com/octo/shop/actions/runs/42/attempts/1"
     assert release["config"] == {
-        "build": {"command": "npm ci && npm run build", "output": "dist", "node": 24},
+        "build": {"command": "npm ci && npm run build", "output": "dist", "node": "24"},
         "serve": {"single_page_app": True, "not_found": None, "immutable": ["/assets/*"]},
     }
     archive = (workspace.parent / "runner-temp" / "hostherd" / "site.tar.gz").read_bytes()
@@ -144,6 +144,15 @@ def test_a_push_on_a_connected_branch_uploads_and_waits_until_live(site_reposito
     assert stamp(workspace) == {"release": release_id, "commit": commit, "environment": "staging"}
     assert run.used == [{"uses": SETUP_NODE, "with": {"node-version": "24", "node-version-file": ""}}]
     assert "staging is live" in run.summary and "https://staging.shop.example" in run.summary
+
+
+def test_a_site_no_domain_points_to_yet_goes_live_without_an_address(site_repository, portal):
+    workspace = site_repository("vite")
+    run = act(workspace, "push", "staging", portal(environment="staging", no_domain=True))
+    assert run.code == 0
+    assert "This run publishes shop to staging: no address until a domain points to its server" in run.log
+    assert "Live: r" in run.log and "It has no address until a domain points to its server." in run.log
+    assert "| staging | none yet |" in run.summary
 
 
 def test_a_branch_that_isnt_connected_builds_as_production_and_uploads_nothing(site_repository, portal):
@@ -332,7 +341,7 @@ def test_a_detected_framework_sends_its_404_page_and_fingerprinted_folder(site_r
     assert run.code == 0
     [release] = fake.seen.releases.values()
     assert release["config"] == {
-        "build": {"command": "npm ci && npm run build", "output": "dist", "node": 24},
+        "build": {"command": "npm ci && npm run build", "output": "dist", "node": "24"},
         "serve": {"single_page_app": False, "not_found": "/404.html", "immutable": ["/_astro/*"]},
     }
 

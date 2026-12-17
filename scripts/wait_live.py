@@ -46,13 +46,16 @@ def main() -> int:
             return 1
 
         if state == "live":
-            print(f"Live: {address} serves {release}.")
+            if address:
+                print(f"Live: {address} serves {release}.")
+            else:
+                print(f"Live: {release}. It has no address until a domain points to its server.")
             if message:
                 warning(message)
             add_summary(
                 f"### {environment} is live\n\n| Environment | Address | Release | Commit |\n"
                 f"| --- | --- | --- | --- |\n"
-                f"| {environment} | {address} | `{release}` | `{os.environ['GITHUB_SHA'][:7]}` |"
+                f"| {environment} | {address or 'none yet'} | `{release}` | `{os.environ['GITHUB_SHA'][:7]}` |"
             )
             return 0
         if state == "failed":

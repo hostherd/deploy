@@ -18,6 +18,9 @@ AUDIENCE = "https://app.hostherd.com"
 REQUEST_TOKEN = "runner-request-token"
 GITHUB_TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJyZXBvc2l0b3J5Ijoib2N0by9zaG9wIn0.c2lnbmF0dXJl"
 RELEASE_ID = re.compile(r"r\d{12}-[0-9a-f]{7}")
+# The portal's rules for paths, which every HostHerd server can serve: a page, and a pattern whose only `*` ends it.
+PAGE = re.compile(r"/[A-Za-z0-9._~/-]*\.html")
+PATTERN = re.compile(r"/[A-Za-z0-9._~/-]*\*?")
 SITE = "site_shop2k7qd4xa5m3e"
 OTHER_SITE = "site_abcdefghijklmnop"
 # Messages that share no words with the action's own, so a test proves it branches on reason.
@@ -45,6 +48,7 @@ class Scenario:
     refuse_upload: bool = False  # the signed address answers 403
     held: str = ""  # "uploaded": held from the /uploaded answer on; "poll": only GET says so
     commit: str = ""  # the commit GitHub's token names; set by the test
+    no_domain: bool = False  # no domain points to the server yet: no address
 
 
 @dataclass
@@ -163,8 +167,8 @@ class _Handler(BaseHTTPRequestHandler):
                 "site": "shop",
                 "environment": environment,
                 "production": environment == "production",
-                "domains": [domain],
-                "address": f"https://{domain}",
+                "domains": [] if self.fake.scenario.no_domain else [domain],
+                "address": None if self.fake.scenario.no_domain else f"https://{domain}",
             },
         )
 
@@ -256,7 +260,7 @@ class _Handler(BaseHTTPRequestHandler):
             "state": state,
             "message": message,
             "live_at": "2026-12-15T18:45:00Z" if state == "live" else None,
-            "address": f"https://{domain}",
+            "address": None if self.fake.scenario.no_domain else f"https://{domain}",
         }
 
 
@@ -274,14 +278,14 @@ def config_problems(config) -> list[str]:
         problems.append("config.build.command is not a command or null")
     if not isinstance(build["output"], str) or not build["output"]:
         problems.append("config.build.output is not a folder")
-    if build["node"] is not None and (isinstance(build["node"], bool) or not isinstance(build["node"], int)):
-        problems.append("config.build.node is not a number or null")
+    if build["node"] is not None and (not isinstance(build["node"], str) or not 0 < len(build["node"]) <= 20):
+        problems.append("config.build.node is not a version (text, at most 20 characters) or null")
     if not isinstance(serve["single_page_app"], bool):
         problems.append("config.serve.single_page_app is not true or false")
-    if serve["not_found"] is not None and not re.fullmatch(r"/\S+\.html", str(serve["not_found"])):
+    if serve["not_found"] is not None and not PAGE.fullmatch(str(serve["not_found"])):
         problems.append("config.serve.not_found is not /<page>.html or null")
     if not isinstance(serve["immutable"], list) or not all(
-        isinstance(path, str) and path.startswith("/") for path in serve["immutable"]
+        isinstance(path, str) and PATTERN.fullmatch(path) and path != "/*" for path in serve["immutable"]
     ):
         problems.append("config.serve.immutable is not a list of paths")
     return problems

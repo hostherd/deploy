@@ -65,7 +65,8 @@ def main() -> int:
     environment = target["environment"]
     address = target.get("address") or ""
     set_outputs(publish="true", environment=environment, address=address, reason="")
-    print(f"This run publishes {target.get('site', 'the site')} to {environment}: {address}")
+    where = address or "no address until a domain points to its server"
+    print(f"This run publishes {target.get('site', 'the site')} to {environment}: {where}")
     return 0
 
 

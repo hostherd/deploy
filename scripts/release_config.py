@@ -19,7 +19,12 @@ def release_config(settings: dict, site: Path) -> dict:
     if not_found is None and (site / DETECTED_NOT_FOUND.lstrip("/")).is_file():
         not_found = DETECTED_NOT_FOUND
     return {
-        "build": {"command": build["command"] or None, "output": build["output"], "node": build["node"]},
+        "build": {
+            "command": build["command"] or None,
+            "output": build["output"],
+            # The portal takes the version as text, as a version file would give it: "24".
+            "node": None if build["node"] is None else str(build["node"]),
+        },
         "serve": {
             "single_page_app": serve["single_page_app"],
             "not_found": not_found,

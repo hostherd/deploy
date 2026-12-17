@@ -12,7 +12,7 @@ SETTINGS = {
 def test_a_404_page_in_the_built_site_becomes_not_found(tmp_path):
     (tmp_path / "404.html").write_text("<h1>Not found</h1>")
     assert release_config(SETTINGS, tmp_path) == {
-        "build": {"command": "npm ci && npm run build", "output": "dist", "node": 24},
+        "build": {"command": "npm ci && npm run build", "output": "dist", "node": "24"},
         "serve": {"single_page_app": False, "not_found": "/404.html", "immutable": ["/_astro/*"]},
     }
 
