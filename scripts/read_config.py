@@ -26,6 +26,8 @@ KNOWN = {
 }
 # Keys of the first draft of this file, which now live in HostHerd's portal.
 MOVED_TO_PORTAL = {"account", "site", "branch", "domains"}
+# Keys for sites with a server, which HostHerd doesn't run yet.
+COMING_WITH_SERVERS = {"services"}
 # Names that only a secret has; public keys and tokens (VITE_MAPBOX_TOKEN) are fine.
 SECRET_HINT = re.compile(r"SECRET|PASSWORD|PRIVATE")
 # Search engines list only the environment named production; these mean it too.
@@ -57,6 +59,12 @@ def problems_in(config) -> list[str]:
                 found.append(
                     f"{where}: remove '{key}'. Sites, branches and domains are set in "
                     "HostHerd's portal, not in this file."
+                )
+                continue
+            if key in COMING_WITH_SERVERS:
+                found.append(
+                    f"{where}: remove '{key}'. HostHerd publishes static sites only for now; sites with a "
+                    "server, and the services they ask for here (Postgres, MariaDB, Valkey), are coming."
                 )
                 continue
             allowed = ", ".join(sorted(KNOWN[section]))

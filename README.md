@@ -75,7 +75,7 @@ Without `hostherd.yaml`, or with one that leaves `build` out:
 - **Cached for a year** are the folders where these frameworks put files named after their content. If `hostherd.yaml` sets `build.output`, nothing is detected, so set `serve.immutable` yourself.
 - Anything else, or two frameworks at once, stops the run with a message that says what to write in `hostherd.yaml`.
 
-Sites that need a server running all the time (Next.js without `output: 'export'`, SvelteKit without the static adapter, Astro with a server adapter) aren't supported yet: the run says so and stops.
+Sites that need a server running all the time (Next.js without `output: 'export'`, SvelteKit without the static adapter, Astro with a server adapter) aren't supported yet: the run says so and stops. The same goes for `services` (Postgres, MariaDB, Valkey) in `hostherd.yaml`: they come with sites that have a server.
 
 ## hostherd.yaml
 

@@ -147,6 +147,13 @@ def test_keys_that_moved_to_the_portal_say_so():
     ]
 
 
+def test_services_say_they_come_with_sites_that_need_a_server():
+    assert problems_in(changed("services", {"database": "postgres"})) == [
+        "hostherd.yaml: remove 'services'. HostHerd publishes static sites only for now; sites with a "
+        "server, and the services they ask for here (Postgres, MariaDB, Valkey), are coming."
+    ]
+
+
 def test_settings_fill_in_the_serving_defaults(tmp_path):
     (tmp_path / "index.html").write_text("<h1>Hi</h1>")
     settings = settled({"version": 1}, tmp_path)
